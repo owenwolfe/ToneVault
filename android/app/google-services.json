@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "433383091409",
+    "project_id": "tonevault-c1ea6",
+    "storage_bucket": "tonevault-c1ea6.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:433383091409:android:46d2f262cbaf6b49e769f0",
+        "android_client_info": {
+          "package_name": "com.example.tonevault"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB-JyOJoZzUv7iGMtvhp_5IYNnYxFkLvDw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

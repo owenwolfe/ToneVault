@@ -111,3 +111,22 @@ If the expected functionality is completed, additional features may include:
 * Sharing tones with other ToneVault users
 * More advanced tone categories and organization
 * Improved visual controls for displaying amplifier and pedal settings
+
+## Firebase setup for Android and iOS
+
+1. Create or select a project in the [Firebase Console](https://console.firebase.google.com/). Under **Authentication → Sign-in method**, enable **Email/Password**.
+2. Under **Firestore Database**, create the default database in **Production mode**. Open the **Rules** tab, paste the contents of [firestore.rules](firestore.rules), and click **Publish**. For an existing project with other collections, merge the `/tones/{toneId}` rule into its existing rules and make sure no broad rule also grants access to tones.
+3. Install the [Firebase CLI](https://firebase.google.com/docs/cli) if needed. From the repository root, sign in and run the FlutterFire setup. Select your Firebase project and each platform you plan to run. Select **iOS** for an iPhone simulator and **Android** for an Android emulator. Both the iOS bundle identifier and Android application ID are `com.example.tonevault`.
+
+   ```sh
+   firebase login
+   dart pub global activate flutterfire_cli
+   dart pub global run flutterfire_cli:flutterfire configure
+   ```
+
+   On macOS, if FlutterFire reports `cannot load such file -- xcodeproj`, install the gem with `gem install --user-install xcodeproj --no-document`. If Apple's system Ruby fails to build a dependency and you have Homebrew Ruby 3.4, run `export PATH="/opt/homebrew/opt/ruby@3.4/bin:$PATH"` before installing the gem and rerunning FlutterFire.
+
+   Allow FlutterFire to replace `lib/firebase_options.dart` with the generated project settings. If you already configured Android, select both Android and iOS to keep both platforms in the generated file. See the [FlutterFire setup guide](https://firebase.google.com/docs/flutter/setup) to configure additional platforms.
+4. If `flutter run` is still active, press `q` to stop it. Start a fresh run with `flutter run -d "iPhone 16e"` for that simulator, or use `flutter devices` to find another device name or ID. Create an account, save a tone, and fully close and reopen the app to check that the session and tone are restored. Edit the tone, sign out, and create a second account to check that its library is empty. Sign back into the first account and delete the tone.
+
+New accounts start with an empty library. The previous demo only stored tones in memory, so there is no saved local data to import. Firestore stores tones in `tones/{toneId}`. Each query filters by the signed-in user's UID, and the rules enforce ownership for reads, writes, and deletes.

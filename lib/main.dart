@@ -1,74 +1,244 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
+import 'firebase_backend.dart';
+import 'firebase_options.dart';
 import 'retro.dart';
+import 'tone.dart';
 
 void main() {
-  runApp(const ToneVaultApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  runApp(
+    FirebaseStartup(
+      initialize: () => Firebase.initializeApp(
+        options: DefaultFirebaseOptions.currentPlatform,
+      ),
+    ),
+  );
 }
 
-class ToneVaultApp extends StatelessWidget {
-  const ToneVaultApp({super.key});
+class FirebaseStartup extends StatefulWidget {
+  const FirebaseStartup({super.key, required this.initialize});
+
+  final Future<FirebaseApp> Function() initialize;
+
+  @override
+  State<FirebaseStartup> createState() => _FirebaseStartupState();
+}
+
+class _FirebaseStartupState extends State<FirebaseStartup> {
+  late final _firebase = Future.sync(widget.initialize);
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'ToneVault',
-      debugShowCheckedModeBanner: false,
-      theme: retroTheme(),
-      home: const LoginScreen(),
+    return FutureBuilder<FirebaseApp>(
+      future: _firebase,
+      builder: (context, snapshot) {
+        if (snapshot.hasData) {
+          return ToneVaultApp(
+            auth: FirebaseAuthService(FirebaseAuth.instance),
+            toneStoreFor: (uid) =>
+                FirestoreToneStore(FirebaseFirestore.instance, uid),
+          );
+        }
+        return MaterialApp(
+          title: 'ToneVault',
+          debugShowCheckedModeBanner: false,
+          theme: retroTheme(),
+          home: Scaffold(
+            body: Center(
+              child: snapshot.hasError
+                  ? Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        snapshot.error is UnsupportedError
+                            ? 'Firebase setup is required for this platform. '
+                                  'Run FlutterFire configure and select this platform. '
+                                  'See the ToneVault README.'
+                            : 'Could not start Firebase. Check your project '
+                                  'configuration and restart ToneVault.',
+                        textAlign: TextAlign.center,
+                      ),
+                    )
+                  : const CircularProgressIndicator(),
+            ),
+          ),
+        );
+      },
     );
   }
 }
 
-class LoginScreen extends StatelessWidget {
-  const LoginScreen({super.key});
+class ToneVaultApp extends StatefulWidget {
+  const ToneVaultApp({
+    super.key,
+    required this.auth,
+    required this.toneStoreFor,
+  });
+
+  final AuthService auth;
+  final ToneStore Function(String uid) toneStoreFor;
+
+  @override
+  State<ToneVaultApp> createState() => _ToneVaultAppState();
+}
+
+class _ToneVaultAppState extends State<ToneVaultApp> {
+  late final _session = widget.auth.authStateChanges();
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<String?>(
+      stream: _session,
+      builder: (context, snapshot) {
+        final uid = snapshot.data;
+        final Widget home;
+        if (snapshot.hasError) {
+          home = const Scaffold(
+            body: Center(
+              child: Text('Could not restore your session. Restart ToneVault.'),
+            ),
+          );
+        } else if (snapshot.connectionState == ConnectionState.waiting) {
+          home = const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        } else if (uid == null) {
+          home = LoginScreen(auth: widget.auth);
+        } else {
+          home = ToneLibraryScreen(
+            store: widget.toneStoreFor(uid),
+            onLogout: widget.auth.signOut,
+          );
+        }
+        return MaterialApp(
+          // Drop all routes from the previous session when the user changes.
+          key: ValueKey(uid),
+          title: 'ToneVault',
+          debugShowCheckedModeBanner: false,
+          theme: retroTheme(),
+          home: home,
+        );
+      },
+    );
+  }
+}
+
+class LoginScreen extends StatefulWidget {
+  const LoginScreen({super.key, required this.auth});
+
+  final AuthService auth;
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  bool _submitting = false;
+
+  @override
+  void dispose() {
+    _email.dispose();
+    _password.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit({required bool register}) async {
+    final email = _email.text.trim();
+    final password = _password.text;
+    if (email.isEmpty || password.isEmpty) {
+      _showMessage(context, 'Enter your email and password.');
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() => _submitting = true);
+    try {
+      if (register) {
+        await widget.auth.register(email, password);
+      } else {
+        await widget.auth.signIn(email, password);
+      }
+    } on FirebaseAuthException catch (error) {
+      if (!mounted) return;
+      final message = switch (error.code) {
+        'invalid-email' => 'Enter a valid email address.',
+        'email-already-in-use' => 'An account already uses that email.',
+        'weak-password' => 'Choose a stronger password.',
+        'invalid-credential' ||
+        'user-not-found' ||
+        'wrong-password' => 'The email or password is incorrect.',
+        'network-request-failed' =>
+          'Check your internet connection and try again.',
+        'too-many-requests' => 'Too many attempts. Try again later.',
+        'operation-not-allowed' => 'Email and password sign-in is unavailable.',
+        _ => register ? 'Could not create your account.' : 'Could not sign in.',
+      };
+      _showMessage(context, message);
+    } catch (_) {
+      if (mounted) {
+        _showMessage(
+          context,
+          register ? 'Could not create your account.' : 'Could not sign in.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return RetroScaffold(
       stageLabel: 'BACKSTAGE / WELCOME',
-      appBar: AppBar(
-        title: const Text('ToneVault'),
-      ),
+      appBar: AppBar(title: const Text('ToneVault')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const Text('TONE / VAULT',
-              style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, letterSpacing: 3)),
+            const Text(
+              'TONE / VAULT',
+              style: TextStyle(
+                fontSize: 28,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 3,
+              ),
+            ),
             const SizedBox(height: 8),
             const Text('YOUR SOUND. ON FILE.'),
             const SizedBox(height: 20),
-            const TextField(
-              decoration: InputDecoration(
+            TextField(
+              controller: _email,
+              enabled: !_submitting,
+              keyboardType: TextInputType.emailAddress,
+              decoration: const InputDecoration(
                 labelText: 'Email',
                 border: OutlineInputBorder(),
               ),
             ),
             const SizedBox(height: 16),
-            const TextField(
-              decoration: InputDecoration(
+            TextField(
+              controller: _password,
+              enabled: !_submitting,
+              decoration: const InputDecoration(
                 labelText: 'Password',
                 border: OutlineInputBorder(),
               ),
               obscureText: true,
             ),
             const SizedBox(height: 20),
+            if (_submitting) const LinearProgressIndicator(),
             ElevatedButton(
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const ToneLibraryScreen(),
-                  ),
-                );
-              },
+              onPressed: _submitting ? null : () => _submit(register: false),
               child: const Text('Login'),
             ),
             TextButton(
-              onPressed: () => showNotice(context, 'Local demo',
-                'Accounts are not connected yet. Tap Login to explore your local tone library.'),
+              onPressed: _submitting ? null : () => _submit(register: true),
               child: const Text('Create Account'),
             ),
           ],
@@ -78,46 +248,38 @@ class LoginScreen extends StatelessWidget {
   }
 }
 
-class Tone {
-  const Tone({
-    required this.name,
-    this.artist = '',
-    this.guitar = '',
-    this.ampSettings = '',
-    this.pedalSettings = '',
-    this.notes = '',
-  });
-
-  final String name;
-  final String artist;
-  final String guitar;
-  final String ampSettings;
-  final String pedalSettings;
-  final String notes;
+void _showMessage(BuildContext context, String message) {
+  ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
 class ToneLibraryScreen extends StatefulWidget {
-  const ToneLibraryScreen({super.key});
+  const ToneLibraryScreen({
+    super.key,
+    required this.store,
+    required this.onLogout,
+  });
+
+  final ToneStore store;
+  final Future<void> Function() onLogout;
 
   @override
   State<ToneLibraryScreen> createState() => _ToneLibraryScreenState();
 }
 
 class _ToneLibraryScreenState extends State<ToneLibraryScreen> {
-  // The library owns the tones; forms return values and details use callbacks.
-  // Kept in memory for now.
-  final List<Tone> tones = [
-    const Tone(
-      name: 'Enter Sandman',
-      artist: 'Metallica',
-      guitar: 'ESP - Bridge Pickup',
-      ampSettings: 'Gain: 7  Bass: 6  Mid: 4  Treble: 7',
-      pedalSettings: 'Overdrive - Gain: 3  Level: 8',
-      notes: 'Heavy rhythm tone',
-    ),
-    const Tone(name: 'Clean Tone', guitar: 'Stratocaster'),
-    const Tone(name: 'Blues Lead', guitar: 'Les Paul'),
-  ];
+  late final _tones = widget.store.watchTones();
+  bool _signingOut = false;
+
+  Future<void> _logout() async {
+    setState(() => _signingOut = true);
+    try {
+      await widget.onLogout();
+    } catch (_) {
+      if (mounted) _showMessage(context, 'Could not log out. Try again.');
+    } finally {
+      if (mounted) setState(() => _signingOut = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -127,20 +289,43 @@ class _ToneLibraryScreenState extends State<ToneLibraryScreen> {
         title: const Text('My Tones'),
         actions: [
           IconButton(
+            tooltip: 'Search tones',
             icon: const Icon(Icons.search),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const SearchScreen(),
-                ),
-              );
-            },
+            onPressed: _signingOut
+                ? null
+                : () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => SearchScreen(store: widget.store),
+                      ),
+                    );
+                  },
+          ),
+          IconButton(
+            tooltip: 'Log out',
+            icon: _signingOut
+                ? const SizedBox.square(
+                    dimension: 20,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.logout),
+            onPressed: _signingOut ? null : _logout,
           ),
         ],
       ),
-      body: tones.isEmpty
-          ? const Center(
+      body: StreamBuilder<List<Tone>>(
+        stream: _tones,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(child: Text('Could not load your tones.'));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final tones = snapshot.data!;
+          if (tones.isEmpty) {
+            return const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
@@ -148,58 +333,72 @@ class _ToneLibraryScreenState extends State<ToneLibraryScreen> {
                   textAlign: TextAlign.center,
                 ),
               ),
-            )
-          : ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
-        itemCount: tones.length,
-        itemBuilder: (context, index) {
-          final tone = tones[index];
-          return ListTile(
-            tileColor: Colors.white,
-            leading: const Icon(Icons.music_note),
-            trailing: const Icon(Icons.chevron_right),
-            title: Text(tone.name, style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text(tone.artist.isEmpty ? tone.guitar : tone.artist),
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => ToneDetailsScreen(
-                    tone: tone,
-                    onChanged: (updatedTone) {
-                      setState(() => tones[index] = updatedTone);
-                    },
-                    onDeleted: () {
-                      setState(() => tones.removeAt(index));
-                    },
-                  ),
-                ),
-              );
-            },
+            );
+          }
+          return IgnorePointer(
+            ignoring: _signingOut,
+            child: _ToneList(tones: tones, store: widget.store),
           );
         },
       ),
       floatingActionButton: FloatingActionButton(
-        onPressed: () async {
-          // get the saved tone back from the form
-          final tone = await Navigator.push<Tone>(
-            context,
-            MaterialPageRoute(
-              builder: (context) => const CreateToneScreen(),
-            ),
-          );
-          if (!mounted || tone == null) return;
-          setState(() => tones.add(tone));
-        },
+        onPressed: _signingOut
+            ? null
+            : () {
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => CreateToneScreen(store: widget.store),
+                  ),
+                );
+              },
         child: const Icon(Icons.add),
       ),
     );
   }
 }
 
-class CreateToneScreen extends StatefulWidget {
-  const CreateToneScreen({super.key, this.tone});
+class _ToneList extends StatelessWidget {
+  const _ToneList({required this.tones, required this.store});
 
+  final List<Tone> tones;
+  final ToneStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 88),
+      itemCount: tones.length,
+      itemBuilder: (context, index) {
+        final tone = tones[index];
+        return ListTile(
+          tileColor: Colors.white,
+          leading: const Icon(Icons.music_note),
+          trailing: const Icon(Icons.chevron_right),
+          title: Text(
+            tone.name,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          subtitle: Text(tone.artist.isEmpty ? tone.guitar : tone.artist),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) =>
+                    ToneDetailsScreen(tone: tone, store: store),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+class CreateToneScreen extends StatefulWidget {
+  const CreateToneScreen({super.key, required this.store, this.tone});
+
+  final ToneStore store;
   final Tone? tone;
 
   @override
@@ -213,6 +412,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
   final ampSettings = TextEditingController();
   final pedalSettings = TextEditingController();
   final notes = TextEditingController();
+  bool _saving = false;
 
   @override
   void initState() {
@@ -238,24 +438,34 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
     super.dispose();
   }
 
-  void saveTone() {
+  Future<void> saveTone() async {
     if (name.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a tone name')),
-      );
+      _showMessage(context, 'Enter a tone name');
       return;
     }
-    Navigator.pop(
-      context,
-      Tone(
-        name: name.text.trim(),
-        artist: artist.text.trim(),
-        guitar: guitar.text.trim(),
-        ampSettings: ampSettings.text.trim(),
-        pedalSettings: pedalSettings.text.trim(),
-        notes: notes.text.trim(),
-      ),
+    final tone = Tone(
+      id: widget.tone?.id,
+      name: name.text.trim(),
+      artist: artist.text.trim(),
+      guitar: guitar.text.trim(),
+      ampSettings: ampSettings.text.trim(),
+      pedalSettings: pedalSettings.text.trim(),
+      notes: notes.text.trim(),
     );
+    FocusScope.of(context).unfocus();
+    setState(() => _saving = true);
+    try {
+      await widget.store.save(tone);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context, tone);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showMessage(context, 'Could not save this tone. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
   }
 
   @override
@@ -269,6 +479,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
         padding: const EdgeInsets.all(16),
         children: [
           TextField(
+            enabled: !_saving,
             controller: name,
             decoration: const InputDecoration(
               labelText: 'Tone Name',
@@ -277,6 +488,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
           ),
           const SizedBox(height: 12),
           TextField(
+            enabled: !_saving,
             controller: artist,
             decoration: const InputDecoration(
               labelText: 'Artist / Song',
@@ -285,6 +497,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
           ),
           const SizedBox(height: 12),
           TextField(
+            enabled: !_saving,
             controller: guitar,
             decoration: const InputDecoration(
               labelText: 'Guitar / Pickup',
@@ -293,6 +506,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
           ),
           const SizedBox(height: 12),
           TextField(
+            enabled: !_saving,
             controller: ampSettings,
             decoration: const InputDecoration(
               labelText: 'Amplifier Settings',
@@ -301,6 +515,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
           ),
           const SizedBox(height: 12),
           TextField(
+            enabled: !_saving,
             controller: pedalSettings,
             decoration: const InputDecoration(
               labelText: 'Pedal Settings',
@@ -309,6 +524,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
           ),
           const SizedBox(height: 12),
           TextField(
+            enabled: !_saving,
             controller: notes,
             decoration: const InputDecoration(
               labelText: 'Notes',
@@ -317,20 +533,31 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
           ),
           const SizedBox(height: 20),
           ElevatedButton.icon(
-            onPressed: () => showNotice(context, 'Camera unavailable',
-              'Equipment photo capture is not available yet. You can save your settings as text.'),
+            onPressed: _saving
+                ? null
+                : () => showNotice(
+                    context,
+                    'Camera unavailable',
+                    'Equipment photo capture is not available yet. You can save your settings as text.',
+                  ),
             icon: const Icon(Icons.camera_alt),
             label: const Text('Take Equipment Photo'),
           ),
           ElevatedButton.icon(
-            onPressed: () => showNotice(context, 'Recording unavailable',
-              'Audio recording is not available yet. You can describe your tone in Notes.'),
+            onPressed: _saving
+                ? null
+                : () => showNotice(
+                    context,
+                    'Recording unavailable',
+                    'Audio recording is not available yet. You can describe your tone in Notes.',
+                  ),
             icon: const Icon(Icons.mic),
             label: const Text('Record Tone'),
           ),
           const SizedBox(height: 20),
+          if (_saving) const LinearProgressIndicator(),
           ElevatedButton(
-            onPressed: saveTone,
+            onPressed: _saving ? null : saveTone,
             child: const Text('Save Tone'),
           ),
         ],
@@ -340,16 +567,10 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
 }
 
 class ToneDetailsScreen extends StatefulWidget {
-  const ToneDetailsScreen({
-    super.key,
-    required this.tone,
-    required this.onChanged,
-    required this.onDeleted,
-  });
+  const ToneDetailsScreen({super.key, required this.tone, required this.store});
 
   final Tone tone;
-  final ValueChanged<Tone> onChanged;
-  final VoidCallback onDeleted;
+  final ToneStore store;
 
   @override
   State<ToneDetailsScreen> createState() => _ToneDetailsScreenState();
@@ -357,6 +578,7 @@ class ToneDetailsScreen extends StatefulWidget {
 
 class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
   late Tone tone;
+  bool _deleting = false;
 
   @override
   void initState() {
@@ -367,10 +589,11 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
   Future<void> editTone() async {
     final updatedTone = await Navigator.push<Tone>(
       context,
-      MaterialPageRoute(builder: (context) => CreateToneScreen(tone: tone)),
+      MaterialPageRoute(
+        builder: (context) => CreateToneScreen(tone: tone, store: widget.store),
+      ),
     );
     if (!mounted || updatedTone == null) return;
-    widget.onChanged(updatedTone);
     setState(() => tone = updatedTone);
   }
 
@@ -393,33 +616,36 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
       ),
     );
     if (!mounted || confirmed != true) return;
-    widget.onDeleted();
-    Navigator.pop(context);
+    setState(() => _deleting = true);
+    try {
+      await widget.store.delete(tone.id!);
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        Navigator.pop(context);
+      }
+    } catch (_) {
+      if (mounted) {
+        _showMessage(context, 'Could not delete this tone. Try again.');
+      }
+    } finally {
+      if (mounted) setState(() => _deleting = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     return RetroScaffold(
       stageLabel: 'ON THE SETLIST',
-      appBar: AppBar(
-        title: Text(tone.name),
-      ),
+      appBar: AppBar(title: Text(tone.name)),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Text(
             tone.name,
-            style: const TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-            ),
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
           ),
           Text(tone.artist),
           const Divider(),
-          ListTile(
-            title: const Text('Guitar'),
-            subtitle: Text(tone.guitar),
-          ),
+          ListTile(title: const Text('Guitar'), subtitle: Text(tone.guitar)),
           ListTile(
             title: const Text('Amplifier'),
             subtitle: Text(tone.ampSettings),
@@ -428,42 +654,52 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
             title: const Text('Pedals'),
             subtitle: Text(tone.pedalSettings),
           ),
-          ListTile(
-            title: const Text('Notes'),
-            subtitle: Text(tone.notes),
-          ),
+          ListTile(title: const Text('Notes'), subtitle: Text(tone.notes)),
           const SizedBox(height: 10),
+          if (_deleting) const LinearProgressIndicator(),
           ElevatedButton.icon(
-            onPressed: editTone,
+            onPressed: _deleting ? null : editTone,
             icon: const Icon(Icons.edit),
             label: const Text('Edit Tone'),
           ),
           ElevatedButton.icon(
-            onPressed: deleteTone,
+            onPressed: _deleting ? null : deleteTone,
             icon: const Icon(Icons.delete),
             label: const Text('Delete Tone'),
           ),
           ElevatedButton.icon(
-            onPressed: () => showNotice(context, 'No recording',
-              'This tone has no saved audio recording.'),
+            onPressed: _deleting
+                ? null
+                : () => showNotice(
+                    context,
+                    'No recording',
+                    'This tone has no saved audio recording.',
+                  ),
             icon: const Icon(Icons.play_arrow),
             label: const Text('Play Tone Recording'),
           ),
           ElevatedButton.icon(
-            onPressed: () => showNotice(context, 'No equipment photo',
-              'This tone has no saved equipment photo.'),
+            onPressed: _deleting
+                ? null
+                : () => showNotice(
+                    context,
+                    'No equipment photo',
+                    'This tone has no saved equipment photo.',
+                  ),
             icon: const Icon(Icons.photo),
             label: const Text('View Equipment Photo'),
           ),
           ElevatedButton(
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => RecreationScreen(tone: tone),
-                ),
-              );
-            },
+            onPressed: _deleting
+                ? null
+                : () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => RecreationScreen(tone: tone),
+                      ),
+                    );
+                  },
             child: const Text('Recreate Tone'),
           ),
         ],
@@ -472,57 +708,65 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
   }
 }
 
-class SearchScreen extends StatelessWidget {
-  const SearchScreen({super.key});
+class SearchScreen extends StatefulWidget {
+  const SearchScreen({super.key, required this.store});
+
+  final ToneStore store;
+
+  @override
+  State<SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends State<SearchScreen> {
+  late final _tones = widget.store.watchTones();
+  String _query = '';
 
   @override
   Widget build(BuildContext context) {
     return RetroScaffold(
       stageLabel: 'TUNE THE FREQUENCY',
-      appBar: AppBar(
-        title: const Text('Search Tones'),
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            const TextField(
-              decoration: InputDecoration(
+      appBar: AppBar(title: const Text('Search Tones')),
+      body: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: TextField(
+              onChanged: (value) =>
+                  setState(() => _query = value.trim().toLowerCase()),
+              decoration: const InputDecoration(
                 labelText: 'Search',
                 prefixIcon: Icon(Icons.search),
                 border: OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 20),
-            DropdownButtonFormField<String>(
-              decoration: const InputDecoration(
-                labelText: 'Category',
-                border: OutlineInputBorder(),
-              ),
-              items: const [
-                DropdownMenuItem(
-                  value: 'Clean',
-                  child: Text('Clean'),
-                ),
-                DropdownMenuItem(
-                  value: 'Overdrive',
-                  child: Text('Overdrive'),
-                ),
-                DropdownMenuItem(
-                  value: 'Distortion',
-                  child: Text('Distortion'),
-                ),
-              ],
-              onChanged: (value) {},
+          ),
+          Expanded(
+            child: StreamBuilder<List<Tone>>(
+              stream: _tones,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text('Could not load your tones.'),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final matches = snapshot.data!.where((tone) {
+                  return [
+                    tone.name,
+                    tone.artist,
+                    tone.guitar,
+                  ].any((field) => field.toLowerCase().contains(_query));
+                }).toList();
+                if (matches.isEmpty) {
+                  return const Center(child: Text('No matching tones.'));
+                }
+                return _ToneList(tones: matches, store: widget.store);
+              },
             ),
-            const SizedBox(height: 20),
-            const ListTile(
-              leading: Icon(Icons.music_note),
-              title: Text('Enter Sandman'),
-              subtitle: Text('Metallica - Distortion'),
-            ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -537,18 +781,13 @@ class RecreationScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return RetroScaffold(
       stageLabel: 'PLUG IN / PLAY IT BACK',
-      appBar: AppBar(
-        title: const Text('Recreate Tone'),
-      ),
+      appBar: AppBar(title: const Text('Recreate Tone')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Text(
             tone.name,
-            style: const TextStyle(
-              fontSize: 28,
-              fontWeight: FontWeight.bold,
-            ),
+            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 20),
           Card(
@@ -560,23 +799,22 @@ class RecreationScreen extends StatelessWidget {
           Card(
             child: ListTile(
               title: const Text('Amplifier'),
-              subtitle: Text(
-                tone.ampSettings,
-              ),
+              subtitle: Text(tone.ampSettings),
             ),
           ),
           Card(
             child: ListTile(
               title: const Text('Overdrive Pedal'),
-              subtitle: Text(
-                tone.pedalSettings,
-              ),
+              subtitle: Text(tone.pedalSettings),
             ),
           ),
           Card(
             child: ListTile(
-              onTap: () => showNotice(context, 'No equipment photo',
-                'This tone has no saved equipment photo.'),
+              onTap: () => showNotice(
+                context,
+                'No equipment photo',
+                'This tone has no saved equipment photo.',
+              ),
               leading: const Icon(Icons.photo),
               title: const Text('Equipment Photo'),
               subtitle: const Text('No photo attached'),
