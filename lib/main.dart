@@ -106,6 +106,8 @@ class ToneLibraryScreen extends StatefulWidget {
 class _ToneLibraryScreenState extends State<ToneLibraryScreen> {
   // The library owns the tones; forms return values and details use callbacks.
   // Kept in memory for now.
+
+  // the current configs are just random fillers for demo puerposes
   final List<Tone> tones = [
     const Tone(
       name: 'Enter Sandman',
