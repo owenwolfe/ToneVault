@@ -1,3 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:record/record.dart';
+
+import 'media.dart';
+import 'gear.dart';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -168,7 +177,8 @@ class _LoginScreenState extends State<LoginScreen> {
       final message = switch (error.code) {
         'invalid-email' => 'Enter a valid email address.',
         'email-already-in-use' => 'An account already uses that email.',
-        'weak-password' => 'Choose a stronger password.',
+        'weak-password' =>
+          'Firebase requires a password of at least 6 characters.',
         'invalid-credential' ||
         'user-not-found' ||
         'wrong-password' => 'The email or password is incorrect.',
@@ -194,7 +204,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     return RetroScaffold(
-      stageLabel: 'BACKSTAGE / WELCOME',
+      stageLabel: 'TONEVAULT',
       appBar: AppBar(title: const Text('ToneVault')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(24),
@@ -412,6 +422,80 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
   final ampSettings = TextEditingController();
   final pedalSettings = TextEditingController();
   final notes = TextEditingController();
+  final song = TextEditingController();
+  final category = TextEditingController();
+  AudioRecorder? recorder;
+  Timer? limit;
+  String? photo, audio;
+  bool recording = false, busy = false;
+  bool get locked => _saving || busy || recording;
+
+  Future<void> pick(ImageSource source) async {
+    setState(() => busy = true);
+    try {
+      final image = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85,
+      );
+      if (mounted && image != null) setState(() => photo = image.path);
+    } catch (_) {
+      if (mounted) {
+        _showMessage(
+          context,
+          'Could not open the photo. Check camera access or choose from gallery.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> toggleRecording() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      final mic = recorder ??= AudioRecorder();
+      if (recording) {
+        limit?.cancel();
+        final result = await mic.stop();
+        if (result != null) audio = result;
+      } else {
+        if (!await mic.hasPermission()) {
+          if (mounted) {
+            _showMessage(
+              context,
+              'Allow microphone access in Android Settings to record.',
+            );
+          }
+          return;
+        }
+        if (!mounted) return;
+        await mic.start(
+          const RecordConfig(),
+          path:
+              '${Directory.systemTemp.path}/tone-${DateTime.now().microsecondsSinceEpoch}.m4a',
+        );
+        if (!mounted) return;
+        limit = Timer(const Duration(seconds: 30), toggleRecording);
+        recording = true;
+        return;
+      }
+      recording = false;
+    } catch (_) {
+      recording = false;
+      if (mounted) {
+        _showMessage(
+          context,
+          'Recording unavailable. Check the microphone and try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   bool _saving = false;
 
   @override
@@ -419,6 +503,8 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
     super.initState();
     final tone = widget.tone;
     if (tone == null) return;
+    song.text = tone.song;
+    category.text = tone.category;
     name.text = tone.name;
     artist.text = tone.artist;
     guitar.text = tone.guitar;
@@ -429,6 +515,10 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
 
   @override
   void dispose() {
+    limit?.cancel();
+    recorder?.dispose();
+    song.dispose();
+    category.dispose();
     name.dispose();
     artist.dispose();
     guitar.dispose();
@@ -443,25 +533,62 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
       _showMessage(context, 'Enter a tone name');
       return;
     }
-    final tone = Tone(
-      id: widget.tone?.id,
-      name: name.text.trim(),
-      artist: artist.text.trim(),
-      guitar: guitar.text.trim(),
-      ampSettings: ampSettings.text.trim(),
-      pedalSettings: pedalSettings.text.trim(),
-      notes: notes.text.trim(),
-    );
     FocusScope.of(context).unfocus();
     setState(() => _saving = true);
+    final uploaded = <String>[];
+    final previous = widget.tone;
+    var uploading = false;
     try {
+      uploading = photo != null;
+      final photoPath = photo == null
+          ? widget.tone?.photoPath ?? ''
+          : await uploadAttachment(photo!, photo: true);
+      if (photo != null) uploaded.add(photoPath);
+      uploading = audio != null;
+      final audioPath = audio == null
+          ? widget.tone?.audioPath ?? ''
+          : await uploadAttachment(audio!, photo: false);
+      if (audio != null) uploaded.add(audioPath);
+      uploading = false;
+      final tone = Tone(
+        id: widget.tone?.id,
+        song: song.text.trim(),
+        category: category.text.trim(),
+        photoPath: photoPath,
+        audioPath: audioPath,
+        name: name.text.trim(),
+        artist: artist.text.trim(),
+        guitar: guitar.text.trim(),
+        ampSettings: ampSettings.text.trim(),
+        pedalSettings: pedalSettings.text.trim(),
+        notes: notes.text.trim(),
+      );
       await widget.store.save(tone);
+      uploaded.clear();
+      if (previous != null) {
+        unawaited(
+          discardAttachments([
+            if (photoPath != previous.photoPath) previous.photoPath,
+            if (audioPath != previous.audioPath) previous.audioPath,
+          ]),
+        );
+      }
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.pop(context, tone);
       }
-    } catch (_) {
+    } catch (error) {
+      unawaited(discardAttachments(uploaded));
       if (mounted) {
-        _showMessage(context, 'Could not save this tone. Try again.');
+        _showMessage(
+          context,
+          uploading &&
+                  error is FirebaseException &&
+                  error.code == 'object-not-found'
+              ? 'Firebase Storage could not find the configured bucket. Discard the new photo or recording to save the tone without it, or set up Storage and retry.'
+              : uploading
+              ? 'Could not upload the attachment. Check Firebase Storage permissions and your connection. Discard the new attachment to save without it.'
+              : 'Could not save this tone. Try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -491,7 +618,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
             enabled: !_saving,
             controller: artist,
             decoration: const InputDecoration(
-              labelText: 'Artist / Song',
+              labelText: 'Artist',
               border: OutlineInputBorder(),
             ),
           ),
@@ -532,32 +659,71 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
             ),
           ),
           const SizedBox(height: 20),
-          ElevatedButton.icon(
-            onPressed: _saving
-                ? null
-                : () => showNotice(
-                    context,
-                    'Camera unavailable',
-                    'Equipment photo capture is not available yet. You can save your settings as text.',
-                  ),
-            icon: const Icon(Icons.camera_alt),
-            label: const Text('Take Equipment Photo'),
+          for (final field in [(song, 'Song'), (category, 'Category')])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: TextField(
+                controller: field.$1,
+                enabled: !_saving,
+                decoration: InputDecoration(
+                  labelText: field.$2,
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ),
+          if (photo != null)
+            Image.file(
+              File(photo!),
+              height: 160,
+              errorBuilder: (_, _, _) => const Text('Photo unavailable'),
+            )
+          else if (widget.tone?.photoPath.isNotEmpty == true)
+            SavedPhoto(widget.tone!.photoPath),
+          Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton(
+                onPressed: locked ? null : () => pick(ImageSource.camera),
+                child: const Text('Take photo'),
+              ),
+              OutlinedButton(
+                onPressed: locked ? null : () => pick(ImageSource.gallery),
+                child: const Text('Choose from gallery'),
+              ),
+              if (photo != null)
+                TextButton(
+                  onPressed: locked ? null : () => setState(() => photo = null),
+                  child: const Text('Discard new photo'),
+                ),
+            ],
           ),
-          ElevatedButton.icon(
-            onPressed: _saving
-                ? null
-                : () => showNotice(
-                    context,
-                    'Recording unavailable',
-                    'Audio recording is not available yet. You can describe your tone in Notes.',
-                  ),
-            icon: const Icon(Icons.mic),
-            label: const Text('Record Tone'),
+          if (!recording && !busy && audio != null)
+            SamplePlayer(audio!, local: true, key: ValueKey(audio)),
+          if (!recording &&
+              !busy &&
+              audio == null &&
+              widget.tone?.audioPath.isNotEmpty == true)
+            SamplePlayer(widget.tone!.audioPath),
+          OutlinedButton.icon(
+            onPressed: _saving || busy ? null : toggleRecording,
+            icon: Icon(recording ? Icons.stop : Icons.mic),
+            label: Text(
+              recording
+                  ? 'Stop recording'
+                  : audio == null && widget.tone?.audioPath.isNotEmpty != true
+                  ? 'Record sample (30 s max)'
+                  : 'Re-record sample',
+            ),
           ),
+          if (audio != null)
+            TextButton(
+              onPressed: locked ? null : () => setState(() => audio = null),
+              child: const Text('Discard new recording'),
+            ),
           const SizedBox(height: 20),
           if (_saving) const LinearProgressIndicator(),
           ElevatedButton(
-            onPressed: _saving ? null : saveTone,
+            onPressed: locked ? null : saveTone,
             child: const Text('Save Tone'),
           ),
         ],
@@ -619,6 +785,7 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
     setState(() => _deleting = true);
     try {
       await widget.store.delete(tone.id!);
+      unawaited(discardAttachments([tone.photoPath, tone.audioPath]));
       if (mounted && ModalRoute.of(context)?.isCurrent == true) {
         Navigator.pop(context);
       }
@@ -644,6 +811,8 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
             style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
           ),
           Text(tone.artist),
+          if (tone.song.isNotEmpty) Text(tone.song),
+          if (tone.category.isNotEmpty) Text(tone.category),
           const Divider(),
           ListTile(title: const Text('Guitar'), subtitle: Text(tone.guitar)),
           ListTile(
@@ -667,28 +836,10 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
             icon: const Icon(Icons.delete),
             label: const Text('Delete Tone'),
           ),
-          ElevatedButton.icon(
-            onPressed: _deleting
-                ? null
-                : () => showNotice(
-                    context,
-                    'No recording',
-                    'This tone has no saved audio recording.',
-                  ),
-            icon: const Icon(Icons.play_arrow),
-            label: const Text('Play Tone Recording'),
-          ),
-          ElevatedButton.icon(
-            onPressed: _deleting
-                ? null
-                : () => showNotice(
-                    context,
-                    'No equipment photo',
-                    'This tone has no saved equipment photo.',
-                  ),
-            icon: const Icon(Icons.photo),
-            label: const Text('View Equipment Photo'),
-          ),
+          if (tone.photoPath.isNotEmpty)
+            SavedPhoto(tone.photoPath, key: ValueKey(tone.photoPath)),
+          if (tone.audioPath.isNotEmpty)
+            SamplePlayer(tone.audioPath, key: ValueKey(tone.audioPath)),
           ElevatedButton(
             onPressed: _deleting
                 ? null
@@ -720,6 +871,7 @@ class SearchScreen extends StatefulWidget {
 class _SearchScreenState extends State<SearchScreen> {
   late final _tones = widget.store.watchTones();
   String _query = '';
+  String field = 'All fields';
 
   @override
   Widget build(BuildContext context) {
@@ -740,6 +892,20 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
             ),
           ),
+          DropdownButton<String>(
+            value: field,
+            items: [
+              for (final label in [
+                'All fields',
+                'Tone name',
+                'Artist',
+                'Song',
+                'Category',
+              ])
+                DropdownMenuItem(value: label, child: Text(label)),
+            ],
+            onChanged: (v) => setState(() => field = v!),
+          ),
           Expanded(
             child: StreamBuilder<List<Tone>>(
               stream: _tones,
@@ -753,11 +919,18 @@ class _SearchScreenState extends State<SearchScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 final matches = snapshot.data!.where((tone) {
-                  return [
-                    tone.name,
-                    tone.artist,
-                    tone.guitar,
-                  ].any((field) => field.toLowerCase().contains(_query));
+                  final fields = {
+                    'Tone name': tone.name,
+                    'Artist': tone.artist,
+                    'Song': tone.song.isEmpty ? tone.artist : tone.song,
+                    'Category': tone.category,
+                    'Guitar': tone.guitar,
+                  };
+                  return fields.entries.any(
+                    (e) =>
+                        (field == 'All fields' || e.key == field) &&
+                        e.value.toLowerCase().contains(_query),
+                  );
                 }).toList();
                 if (matches.isEmpty) {
                   return const Center(child: Text('No matching tones.'));
@@ -790,36 +963,14 @@ class RecreationScreen extends StatelessWidget {
             style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 20),
-          Card(
-            child: ListTile(
-              title: const Text('Guitar'),
-              subtitle: Text(tone.guitar),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              title: const Text('Amplifier'),
-              subtitle: Text(tone.ampSettings),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              title: const Text('Overdrive Pedal'),
-              subtitle: Text(tone.pedalSettings),
-            ),
-          ),
-          Card(
-            child: ListTile(
-              onTap: () => showNotice(
-                context,
-                'No equipment photo',
-                'This tone has no saved equipment photo.',
-              ),
-              leading: const Icon(Icons.photo),
-              title: const Text('Equipment Photo'),
-              subtitle: const Text('No photo attached'),
-            ),
-          ),
+          for (final entry in [
+            ('Guitar', tone.guitar),
+            ('Amplifier', tone.ampSettings),
+            ('Pedals', tone.pedalSettings),
+          ])
+            if (entry.$2.isNotEmpty) GearChecklist(entry.$1, entry.$2),
+          if (tone.photoPath.isNotEmpty) SavedPhoto(tone.photoPath),
+          if (tone.audioPath.isNotEmpty) SamplePlayer(tone.audioPath),
         ],
       ),
     );
