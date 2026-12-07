@@ -12,6 +12,10 @@ class Tone {
     this.guitar = '',
     this.ampSettings = '',
     this.pedalSettings = '',
+    this.song = '',
+    this.category = '',
+    this.photoPath = '',
+    this.audioPath = '',
     this.notes = '',
   });
 
@@ -22,6 +26,10 @@ class Tone {
     guitar: data['guitar'] as String? ?? '',
     ampSettings: data['ampSettings'] as String? ?? '',
     pedalSettings: data['pedalSettings'] as String? ?? '',
+    song: data['song'] as String? ?? '',
+    category: data['category'] as String? ?? '',
+    photoPath: data['photoPath'] as String? ?? '',
+    audioPath: data['audioPath'] as String? ?? '',
     notes: data['notes'] as String? ?? '',
   );
 
@@ -31,6 +39,10 @@ class Tone {
   final String guitar;
   final String ampSettings;
   final String pedalSettings;
+  final String song;
+  final String category;
+  final String photoPath;
+  final String audioPath;
   final String notes;
 
   Map<String, String> toMap() => {
@@ -39,6 +51,10 @@ class Tone {
     'guitar': guitar,
     'ampSettings': ampSettings,
     'pedalSettings': pedalSettings,
+    'song': song,
+    'category': category,
+    'photoPath': photoPath,
+    'audioPath': audioPath,
     'notes': notes,
   };
 }

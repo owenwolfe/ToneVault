@@ -10,7 +10,7 @@ import 'package:tonevault/tone.dart';
 
 const fieldLabels = [
   'Tone Name',
-  'Artist / Song',
+  'Artist',
   'Guitar / Pickup',
   'Amplifier Settings',
   'Pedal Settings',
@@ -31,21 +31,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('ASCII stage respects reduced motion and compact layout', (
-    tester,
-  ) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: MediaQuery(
-          data: MediaQueryData(disableAnimations: true),
-          child: AsciiSignal(),
-        ),
-      ),
-    );
-    final stage = find.byKey(const ValueKey('ascii-stage'));
-    final frame = tester.widget<Text>(stage).data;
-    await tester.pump(const Duration(seconds: 2));
-    expect(tester.widget<Text>(stage).data, frame);
+  testWidgets('compact layout keeps content visible', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: SizedBox(
@@ -60,66 +46,45 @@ void main() {
     // A small viewport gets the compact signal strip.
     await tester.binding.setSurfaceSize(const Size(320, 400));
     await tester.pumpAndSettle();
-    expect(stage, findsNothing);
+    expect(find.text('LIVE AT TONEVAULT'), findsNothing);
     expect(find.text('Content stays visible'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.binding.setSurfaceSize(null);
   });
 
-  testWidgets(
-    'retro banner animates and empty media explains what is missing',
-    (tester) async {
-      await pumpApp(tester, FakeAuth(), FakeToneStore());
-      expect(
-        tester
-            .widget<MaterialApp>(find.byType(MaterialApp))
-            .debugShowCheckedModeBanner,
-        isFalse,
-      );
-      final signal = find.textContaining('[ TONEVAULT / SIGNAL ARCHIVE ]');
-      final stage = find.byKey(const ValueKey('ascii-stage'));
-      final firstStage = tester.widget<Text>(stage).data;
-      final firstFrame = tester.widget<Text>(signal).data;
-      await tester.pump(const Duration(milliseconds: 550));
-      expect(tester.widget<Text>(signal).data, isNot(firstFrame));
-      expect(tester.widget<Text>(stage).data, isNot(firstStage));
-      await enterCredentials(tester);
-      await tester.tap(find.text('Login'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Enter Sandman'));
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Play Tone Recording'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Play Tone Recording'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('This tone has no saved audio recording.'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('View Equipment Photo'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('View Equipment Photo'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('This tone has no saved equipment photo.'),
-        findsOneWidget,
-      );
-      await tester.tap(find.text('OK'));
-      await tester.pumpAndSettle();
-      await tester.pumpWidget(const SizedBox());
-    },
-  );
+  testWidgets('details hides missing attachments', (tester) async {
+    await pumpApp(tester, FakeAuth(), FakeToneStore());
+    await enterCredentials(tester);
+    await tester.tap(find.text('Login'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enter Sandman'));
+    await tester.pumpAndSettle();
+    expect(find.text('Play Tone Recording'), findsNothing);
+    expect(find.text('View Equipment Photo'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('filters the library by song and category', (tester) async {
+    final store = FakeToneStore();
+    await store.save(
+      const Tone(name: 'Demo tone', song: 'Demo song', category: 'Rock'),
+    );
+    await pumpApp(tester, FakeAuth(uid: 'test-user'), store);
+    await tester.tap(find.byTooltip('Search tones'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'demo song');
+    await tester.pumpAndSettle();
+    expect(find.text('Demo tone'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Category').last);
+    await tester.pumpAndSettle();
+    expect(find.text('No matching tones.'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'ROCK');
+    await tester.pumpAndSettle();
+    expect(find.text('Demo tone'), findsOneWidget);
+  });
 
   testWidgets('edit, recreate, and delete a saved tone', (tester) async {
     await pumpApp(tester, FakeAuth(uid: 'test-user'), FakeToneStore());
@@ -191,7 +156,11 @@ void main() {
     await tester.tap(find.text('Recreate Tone'));
     await tester.pumpAndSettle();
     expect(find.text('Updated tone'), findsOneWidget);
-    expect(find.text('Gain 5'), findsOneWidget);
+    expect(find.text('Gain 5'), findsWidgets);
+    final check = find.byType(CheckboxListTile).first;
+    await tester.tap(check);
+    await tester.pump();
+    expect(tester.widget<CheckboxListTile>(check).value, isTrue);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.pageBack();
@@ -360,6 +329,9 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Save Tone'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Save Tone'));
     await tester.pumpAndSettle();
     expect(find.byType(CreateToneScreen), findsOneWidget);
