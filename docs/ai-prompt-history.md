@@ -1,6 +1,9 @@
 # Starting Out
 In CSCI 430, I learned how to use AI to plan, build, and test a project. For ToneVault, I used the Codex skill from class to scope the project and set up a simple codebase I could build on. As development progressed, I used AI to help plan the first features, debug issues, and test.
 
+# Starting Out
+Codex was also used throughout the project to assist with documentation, since it is far less likely to forget to add something in such as large project.
+
 # Selected ToneVault prompts
 
 I wanted ToneVault to help guitarists save settings they could recreate later, then give them useful starting points they could adapt to their own equipment. These selected prompts show how I scoped the early save flow, specified starter tones and templates, and asked about testing. I used Codex for planning, implementation, and testing guidance.
