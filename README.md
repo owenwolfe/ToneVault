@@ -70,6 +70,8 @@ Allows users to create an account or log into an existing account.
 
 Displays the user's saved tones and allows them to search and filter their collection. Users can select an existing tone or create a new one.
 
+New and existing accounts receive eight starter tones the first time they open the library with a connection. Each preset includes guitar and pickup recommendations, amp and pedal settings, and playing notes. Use the filter menu in the library or search to show all tones, starter tones, or custom tones. A deleted starter tone stays deleted.
+
 ### Create / Edit Tone
 
 Allows the user to enter information about a tone, including the guitar, amplifier, pedals, and other settings. Users can also take photos and record an audio sample from this view.
@@ -77,6 +79,8 @@ Allows the user to enter information about a tone, including the guitar, amplifi
 ### Tone Details
 
 Displays all saved information for a tone, including settings, photos, notes, and audio playback.
+
+Choose **Use as Template** on any tone to open a prefilled Create Tone form. Adjust the settings for your equipment and save a separate custom tone. You can attach a new photo or recording to the copy. The source tone keeps its own media.
 
 ### Tone Recreation
 
@@ -115,7 +119,7 @@ If the expected functionality is completed, additional features may include:
 ## Firebase setup for Android and iOS
 
 1. Create or select a project in the [Firebase Console](https://console.firebase.google.com/). Under **Authentication → Sign-in method**, enable **Email/Password**.
-2. Under **Firestore Database**, create the default database in **Production mode**. Open the **Rules** tab, paste the contents of [firestore.rules](firestore.rules), and click **Publish**. For an existing project with other collections, merge the `/tones/{toneId}` rule into its existing rules and make sure no broad rule also grants access to tones.
+2. Under **Firestore Database**, create the default database in **Production mode**. Open the **Rules** tab, paste the contents of [firestore.rules](firestore.rules), and click **Publish**. For an existing project with other collections, merge the rules for `/tones/{toneId}` and `/starterToneLibraries/{userId}` into its existing rules. Keep both collections restricted to the owning account. Starter tone initialization requires the updated rules.
 3. Install the [Firebase CLI](https://firebase.google.com/docs/cli) if needed. From the repository root, sign in and run the FlutterFire setup. Select your Firebase project and each platform you plan to run. Select **iOS** for an iPhone simulator and **Android** for an Android emulator. Both the iOS bundle identifier and Android application ID are `com.example.tonevault`.
 
    ```sh

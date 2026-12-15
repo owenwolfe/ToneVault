@@ -1,6 +1,10 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    match /starterToneLibraries/{userId} {
+      allow get, create: if request.auth != null && request.auth.uid == userId;
+    }
+
     match /tones/{toneId} {
       allow read, delete: if request.auth != null
         && resource.data.userId == request.auth.uid;
