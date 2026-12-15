@@ -4,6 +4,58 @@
 
 Owen Wolfe
 
+## Android installation for CSCI 567
+
+Download `ToneVault.apk` from the root of the final submission repository and open it on an Android device. If Android prompts you to allow installs from the app you used to open the APK, allow the install. With an Android emulator or USB-connected device, you can also run `adb install -r ToneVault.apk` from the repository root.
+
+Open ToneVault with an internet connection and create an account using **Sign Up**. The included Firebase configuration connects to the ToneVault backend. The library starts with eight starter tones. To try the main workflow, open a starter tone, select **Use as Template**, change its name, and save the copy. The original stays in the library and the copy appears under **Custom tones**.
+
+## Run from source
+
+Install the Flutter SDK with Dart 3.13.3 or newer and add Flutter's `bin` directory to your PATH. Clone the repository and install its dependencies. [Flutter installation](https://docs.flutter.dev/install/manual)
+
+```sh
+git clone https://github.com/owenwolfe/ToneVault.git
+cd ToneVault
+flutter --version
+flutter pub get
+```
+
+### Android
+
+Install the Android SDK through Android Studio. Start an emulator from **Tools → Device Manager**, or connect an Android phone with USB debugging enabled and accept the authorization prompt on the phone. [Flutter Android setup](https://docs.flutter.dev/platform-integration/android/setup)
+
+```sh
+flutter doctor -v
+flutter devices
+flutter run -d emulator-5554
+```
+
+Replace `emulator-5554` with the Android device ID shown by `flutter devices`. If Flutter reports missing Android licenses, run `flutter doctor --android-licenses`, accept them, then check `flutter doctor -v` again. If no Android device appears, wait for the emulator to finish booting or check the phone's USB debugging connection, then rerun `flutter devices`.
+
+Once ToneVault opens, sign up and try the starter-tone workflow above. While `flutter run` is active, press `r` in the terminal to hot reload or `q` to quit.
+
+### Chrome preview
+
+Install Chrome, then run this from the same project directory to try sign-in and the tone library. Use Android to test taking photos and recording or attaching audio. [Flutter web setup](https://docs.flutter.dev/platform-integration/web/setup)
+
+```sh
+flutter run -d chrome
+```
+
+### Build a fresh APK
+
+With the Flutter SDK and Android toolchain set up, run these commands from the repository root.
+
+```sh
+flutter clean
+flutter pub get
+flutter build apk
+cp build/app/outputs/flutter-apk/app-release.apk ToneVault.apk
+```
+
+Commit the resulting `ToneVault.apk` at the repository root so it can be downloaded from the final submission branch.
+
 ## Project Description
 
 ToneVault is a mobile application for electric guitar players to save, organize, and recreate guitar tones. Guitarists often adjust many different settings across their guitars, amplifiers, and pedals to create a particular tone, but it can be difficult to remember the exact settings later. ToneVault will provide a common place for users to record these configurations and quickly find them again.
@@ -116,7 +168,9 @@ If the expected functionality is completed, additional features may include:
 * More advanced tone categories and organization
 * Improved visual controls for displaying amplifier and pedal settings
 
-## Firebase setup for Android and iOS
+## Optional Firebase setup for your own backend
+
+The submitted app uses the Firebase configuration included in this repository. Follow these steps if you want to build against your own Firebase project.
 
 1. Create or select a project in the [Firebase Console](https://console.firebase.google.com/). Under **Authentication → Sign-in method**, enable **Email/Password**.
 2. Under **Firestore Database**, create the default database in **Production mode**. Open the **Rules** tab, paste the contents of [firestore.rules](firestore.rules), and click **Publish**. For an existing project with other collections, merge the rules for `/tones/{toneId}` and `/starterToneLibraries/{userId}` into its existing rules. Keep both collections restricted to the owning account. Starter tone initialization requires the updated rules.
@@ -131,6 +185,5 @@ If the expected functionality is completed, additional features may include:
    On macOS, if FlutterFire reports `cannot load such file -- xcodeproj`, install the gem with `gem install --user-install xcodeproj --no-document`. If Apple's system Ruby fails to build a dependency and you have Homebrew Ruby 3.4, run `export PATH="/opt/homebrew/opt/ruby@3.4/bin:$PATH"` before installing the gem and rerunning FlutterFire.
 
    Allow FlutterFire to replace `lib/firebase_options.dart` with the generated project settings. If you already configured Android, select both Android and iOS to keep both platforms in the generated file. See the [FlutterFire setup guide](https://firebase.google.com/docs/flutter/setup) to configure additional platforms.
-4. If `flutter run` is still active, press `q` to stop it. Start a fresh run with `flutter run -d "iPhone 16e"` for that simulator, or use `flutter devices` to find another device name or ID. Create an account, save a tone, and fully close and reopen the app to check that the session and tone are restored. Edit the tone, sign out, and create a second account to check that its library is empty. Sign back into the first account and delete the tone.
-
-New accounts start with an empty library. The previous demo only stored tones in memory, so there is no saved local data to import. Firestore stores tones in `tones/{toneId}`. Each query filters by the signed-in user's UID, and the rules enforce ownership for reads, writes, and deletes.
+4. To test photo and audio uploads with your own backend, create the default Cloud Storage bucket and publish [storage.rules](storage.rules). If you create the bucket after configuring FlutterFire, rerun the configuration command so the generated options include the bucket. [Cloud Storage setup](https://firebase.google.com/docs/storage/flutter/start)
+5. Follow the [run-from-source instructions](#run-from-source) to launch the app with your new Firebase configuration.
