@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:tonevault/firebase_backend.dart';
 import 'package:tonevault/main.dart';
 import 'package:tonevault/retro.dart';
+import 'package:tonevault/starter_tones.dart';
 import 'package:tonevault/tone.dart';
 
 const fieldLabels = [
@@ -84,6 +85,132 @@ void main() {
     await tester.enterText(find.byType(TextField), 'ROCK');
     await tester.pumpAndSettle();
     expect(find.text('Demo tone'), findsOneWidget);
+  });
+
+  testWidgets('filters, searches, recreates and customizes a starter tone', (
+    tester,
+  ) async {
+    final starter = starterTones.first;
+    final store = FakeToneStore();
+    await store.save(starter);
+    await pumpApp(tester, FakeAuth(uid: 'test-user'), store);
+
+    await tester.tap(find.byTooltip('Filter tones'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<ToneFilter>, 'Starter tones'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Enter Sandman'), findsNothing);
+    expect(find.textContaining('Starter tone ·'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Search tones'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'clean');
+    await tester.pumpAndSettle();
+    expect(find.text('Clean Tone'), findsNothing);
+    await tester.tap(find.text(starter.name));
+    await tester.pumpAndSettle();
+    expect(find.text('Starter tone'), findsOneWidget);
+
+    await tapListAction(tester, 'Recreate Tone');
+    expect(find.widgetWithText(CheckboxListTile, 'Gain: 2'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.widgetWithText(CheckboxListTile, 'Mix: 2'),
+      160,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.widgetWithText(CheckboxListTile, 'Mix: 2'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tapListAction(tester, 'Use as Template');
+    expect(find.text('Create Tone'), findsOneWidget);
+    for (final (label, value) in [
+      ('Tone Name', starter.name),
+      ('Guitar / Pickup', starter.guitar),
+      ('Amplifier Settings', starter.ampSettings),
+      ('Pedal Settings', starter.pedalSettings),
+      ('Notes', starter.notes),
+      ('Category', starter.category),
+    ]) {
+      final field = find.widgetWithText(TextField, label);
+      await tester.scrollUntilVisible(
+        field,
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(tester.widget<TextField>(field).controller!.text, value);
+      if (label == 'Tone Name') await tester.enterText(field, 'My clean tone');
+      if (label == 'Category') await tester.enterText(field, 'Practice');
+    }
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tapListAction(tester, 'Save Tone');
+
+    final original = store._tones.singleWhere((tone) => tone.isStarter);
+    final copy = store._tones.singleWhere(
+      (tone) => tone.name == 'My clean tone',
+    );
+    expect(copy.id, isNot(original.id));
+    expect(copy.category, 'Practice');
+    expect(original.category, starter.category);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Filter tones'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.widgetWithText(CheckedPopupMenuItem<ToneFilter>, 'Custom tones'),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(starter.name), findsNothing);
+    await tester.tap(find.text(copy.name));
+    await tester.pumpAndSettle();
+    await tapListAction(tester, 'Edit Tone');
+    await tester.enterText(find.byType(TextField).first, 'Edited clean tone');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tapListAction(tester, 'Save Tone');
+    expect(
+      store._tones.singleWhere((tone) => tone.id == copy.id).name,
+      'Edited clean tone',
+    );
+    expect(
+      store._tones.singleWhere((tone) => tone.id == original.id).name,
+      starter.name,
+    );
+  });
+
+  test('a user tone template copies settings without sharing attachments', () {
+    const source = Tone(
+      id: 'attached',
+      name: 'Attached tone',
+      artist: 'Artist',
+      song: 'Song',
+      photoPath: 'source-photo',
+      audioPath: 'source-recording',
+    );
+    final template = source.asTemplate();
+    expect(template.id, isNull);
+    expect(template.toMap(), {
+      ...source.toMap(),
+      'photoPath': '',
+      'audioPath': '',
+    });
+  });
+
+  testWidgets('starter setup failure leaves the library usable and can retry', (
+    tester,
+  ) async {
+    final store = FakeToneStore()..rejectStarterSetup = true;
+    await pumpApp(tester, FakeAuth(uid: 'test-user'), store);
+    expect(find.text('Could not add starter tones.'), findsOneWidget);
+    expect(find.text('Enter Sandman'), findsOneWidget);
+
+    store.rejectStarterSetup = false;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not add starter tones.'), findsNothing);
   });
 
   testWidgets('edit, recreate, and delete a saved tone', (tester) async {
@@ -345,6 +472,20 @@ void main() {
   });
 }
 
+Future<void> tapListAction(WidgetTester tester, String label) async {
+  final action = find.text(label);
+  await tester.scrollUntilVisible(
+    action,
+    160,
+    scrollable: find.byType(Scrollable).first,
+  );
+  await tester.pumpAndSettle();
+  await tester.ensureVisible(action);
+  await tester.pumpAndSettle();
+  await tester.tap(action);
+  await tester.pumpAndSettle();
+}
+
 Future<void> pumpApp(
   WidgetTester tester,
   FakeAuth auth,
@@ -406,6 +547,8 @@ class FakeAuth implements AuthService {
 class FakeToneStore implements ToneStore {
   final changes = StreamController<List<Tone>>.broadcast();
   bool rejectSave = false;
+  bool rejectStarterSetup = false;
+  int _nextId = 0;
   final _tones = [
     const Tone(
       id: 'sandman',
@@ -421,6 +564,11 @@ class FakeToneStore implements ToneStore {
   ];
 
   @override
+  Future<void> initializeStarterTones() async {
+    if (rejectStarterSetup) throw StateError('Starter setup failed');
+  }
+
+  @override
   Stream<List<Tone>> watchTones() async* {
     yield List.of(_tones);
     yield* changes.stream;
@@ -431,7 +579,7 @@ class FakeToneStore implements ToneStore {
     if (rejectSave) throw StateError('Save failed');
     final index = _tones.indexWhere((saved) => saved.id == tone.id);
     if (index == -1) {
-      _tones.add(Tone.fromMap('new-tone', tone.toMap()));
+      _tones.add(Tone.fromMap('new-tone-${_nextId++}', tone.toMap()));
     } else {
       _tones[index] = tone;
     }

@@ -1,4 +1,5 @@
 abstract interface class ToneStore {
+  Future<void> initializeStarterTones();
   Stream<List<Tone>> watchTones();
   Future<void> save(Tone tone);
   Future<void> delete(String id);
@@ -17,6 +18,7 @@ class Tone {
     this.photoPath = '',
     this.audioPath = '',
     this.notes = '',
+    this.isStarter = false,
   });
 
   factory Tone.fromMap(String id, Map<String, dynamic> data) => Tone(
@@ -31,6 +33,7 @@ class Tone {
     photoPath: data['photoPath'] as String? ?? '',
     audioPath: data['audioPath'] as String? ?? '',
     notes: data['notes'] as String? ?? '',
+    isStarter: data['isStarter'] == true,
   );
 
   final String? id;
@@ -44,8 +47,20 @@ class Tone {
   final String photoPath;
   final String audioPath;
   final String notes;
+  final bool isStarter;
 
-  Map<String, String> toMap() => {
+  Tone asTemplate() => Tone(
+    name: name,
+    artist: artist,
+    guitar: guitar,
+    ampSettings: ampSettings,
+    pedalSettings: pedalSettings,
+    song: song,
+    category: category,
+    notes: notes,
+  );
+
+  Map<String, Object> toMap() => {
     'name': name,
     'artist': artist,
     'guitar': guitar,
@@ -56,5 +71,6 @@ class Tone {
     'photoPath': photoPath,
     'audioPath': audioPath,
     'notes': notes,
+    'isStarter': isStarter,
   };
 }

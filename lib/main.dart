@@ -278,7 +278,30 @@ class ToneLibraryScreen extends StatefulWidget {
 
 class _ToneLibraryScreenState extends State<ToneLibraryScreen> {
   late final _tones = widget.store.watchTones();
+  ToneFilter _filter = ToneFilter.all;
   bool _signingOut = false;
+  bool _initializingStarterTones = true;
+  bool _starterSetupFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initializeStarterTones();
+  }
+
+  Future<void> _initializeStarterTones() async {
+    setState(() {
+      _initializingStarterTones = true;
+      _starterSetupFailed = false;
+    });
+    try {
+      await widget.store.initializeStarterTones();
+    } catch (_) {
+      if (mounted) setState(() => _starterSetupFailed = true);
+    } finally {
+      if (mounted) setState(() => _initializingStarterTones = false);
+    }
+  }
 
   Future<void> _logout() async {
     setState(() => _signingOut = true);
@@ -307,10 +330,19 @@ class _ToneLibraryScreenState extends State<ToneLibraryScreen> {
                     Navigator.push(
                       context,
                       MaterialPageRoute(
-                        builder: (context) => SearchScreen(store: widget.store),
+                        builder: (context) => SearchScreen(
+                          store: widget.store,
+                          initialFilter: _filter,
+                        ),
                       ),
                     );
                   },
+          ),
+          _ToneFilterMenu(
+            value: _filter,
+            onSelected: _signingOut
+                ? null
+                : (filter) => setState(() => _filter = filter),
           ),
           IconButton(
             tooltip: 'Log out',
@@ -324,32 +356,56 @@ class _ToneLibraryScreenState extends State<ToneLibraryScreen> {
           ),
         ],
       ),
-      body: StreamBuilder<List<Tone>>(
-        stream: _tones,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const Center(child: Text('Could not load your tones.'));
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          final tones = snapshot.data!;
-          if (tones.isEmpty) {
-            return const Center(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Text(
-                  '[ ARCHIVE EMPTY ]\n\nTap + to save your first tone.',
-                  textAlign: TextAlign.center,
+      body: Column(
+        children: [
+          if (_starterSetupFailed)
+            MaterialBanner(
+              content: const Text('Could not add starter tones.'),
+              actions: [
+                TextButton(
+                  onPressed: _signingOut ? null : _initializeStarterTones,
+                  child: const Text('Retry'),
                 ),
-              ),
-            );
-          }
-          return IgnorePointer(
-            ignoring: _signingOut,
-            child: _ToneList(tones: tones, store: widget.store),
-          );
-        },
+              ],
+            ),
+          Expanded(
+            child: StreamBuilder<List<Tone>>(
+              stream: _tones,
+              builder: (context, snapshot) {
+                if (snapshot.hasError) {
+                  return const Center(
+                    child: Text('Could not load your tones.'),
+                  );
+                }
+                if (!snapshot.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final tones = snapshot.data!.where(_filter.includes).toList();
+                if (tones.isEmpty) {
+                  if (_initializingStarterTones &&
+                      _filter != ToneFilter.custom) {
+                    return const Center(child: CircularProgressIndicator());
+                  }
+                  return Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        _filter == ToneFilter.all
+                            ? '[ ARCHIVE EMPTY ]\n\nTap + to save your first tone.'
+                            : 'No ${_filter.label.toLowerCase()}.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  );
+                }
+                return IgnorePointer(
+                  ignoring: _signingOut,
+                  child: _ToneList(tones: tones, store: widget.store),
+                );
+              },
+            ),
+          ),
+        ],
       ),
       floatingActionButton: FloatingActionButton(
         onPressed: _signingOut
@@ -368,6 +424,48 @@ class _ToneLibraryScreenState extends State<ToneLibraryScreen> {
   }
 }
 
+enum ToneFilter {
+  all('All tones'),
+  starter('Starter tones'),
+  custom('Custom tones');
+
+  const ToneFilter(this.label);
+
+  final String label;
+
+  bool includes(Tone tone) => switch (this) {
+    all => true,
+    starter => tone.isStarter,
+    custom => !tone.isStarter,
+  };
+}
+
+class _ToneFilterMenu extends StatelessWidget {
+  const _ToneFilterMenu({required this.value, required this.onSelected});
+
+  final ToneFilter value;
+  final ValueChanged<ToneFilter>? onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<ToneFilter>(
+      tooltip: 'Filter tones',
+      icon: const Icon(Icons.filter_list),
+      enabled: onSelected != null,
+      initialValue: value,
+      onSelected: onSelected,
+      itemBuilder: (context) => [
+        for (final filter in ToneFilter.values)
+          CheckedPopupMenuItem(
+            value: filter,
+            checked: filter == value,
+            child: Text(filter.label),
+          ),
+      ],
+    );
+  }
+}
+
 class _ToneList extends StatelessWidget {
   const _ToneList({required this.tones, required this.store});
 
@@ -381,6 +479,7 @@ class _ToneList extends StatelessWidget {
       itemCount: tones.length,
       itemBuilder: (context, index) {
         final tone = tones[index];
+        final subtitle = tone.artist.isEmpty ? tone.guitar : tone.artist;
         return ListTile(
           tileColor: Colors.white,
           leading: const Icon(Icons.music_note),
@@ -389,7 +488,9 @@ class _ToneList extends StatelessWidget {
             tone.name,
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
-          subtitle: Text(tone.artist.isEmpty ? tone.guitar : tone.artist),
+          subtitle: Text(
+            tone.isStarter ? 'Starter tone · $subtitle' : subtitle,
+          ),
           onTap: () {
             Navigator.push(
               context,
@@ -552,6 +653,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
       uploading = false;
       final tone = Tone(
         id: widget.tone?.id,
+        isStarter: widget.tone?.isStarter ?? false,
         song: song.text.trim(),
         category: category.text.trim(),
         photoPath: photoPath,
@@ -600,7 +702,7 @@ class _CreateToneScreenState extends State<CreateToneScreen> {
     return RetroScaffold(
       stageLabel: 'SOUNDCHECK / DIAL IT IN',
       appBar: AppBar(
-        title: Text(widget.tone == null ? 'Create Tone' : 'Edit Tone'),
+        title: Text(widget.tone?.id == null ? 'Create Tone' : 'Edit Tone'),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
@@ -810,7 +912,12 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
             tone.name,
             style: const TextStyle(fontSize: 28, fontWeight: FontWeight.bold),
           ),
-          Text(tone.artist),
+          if (tone.isStarter)
+            Text(
+              'Starter tone',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+          if (tone.artist.isNotEmpty) Text(tone.artist),
           if (tone.song.isNotEmpty) Text(tone.song),
           if (tone.category.isNotEmpty) Text(tone.category),
           const Divider(),
@@ -830,6 +937,23 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
             onPressed: _deleting ? null : editTone,
             icon: const Icon(Icons.edit),
             label: const Text('Edit Tone'),
+          ),
+          ElevatedButton.icon(
+            onPressed: _deleting
+                ? null
+                : () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (context) => CreateToneScreen(
+                          tone: tone.asTemplate(),
+                          store: widget.store,
+                        ),
+                      ),
+                    );
+                  },
+            icon: const Icon(Icons.copy),
+            label: const Text('Use as Template'),
           ),
           ElevatedButton.icon(
             onPressed: _deleting ? null : deleteTone,
@@ -860,9 +984,14 @@ class _ToneDetailsScreenState extends State<ToneDetailsScreen> {
 }
 
 class SearchScreen extends StatefulWidget {
-  const SearchScreen({super.key, required this.store});
+  const SearchScreen({
+    super.key,
+    required this.store,
+    this.initialFilter = ToneFilter.all,
+  });
 
   final ToneStore store;
+  final ToneFilter initialFilter;
 
   @override
   State<SearchScreen> createState() => _SearchScreenState();
@@ -870,6 +999,7 @@ class SearchScreen extends StatefulWidget {
 
 class _SearchScreenState extends State<SearchScreen> {
   late final _tones = widget.store.watchTones();
+  late ToneFilter _filter = widget.initialFilter;
   String _query = '';
   String field = 'All fields';
 
@@ -877,7 +1007,15 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget build(BuildContext context) {
     return RetroScaffold(
       stageLabel: 'TUNE THE FREQUENCY',
-      appBar: AppBar(title: const Text('Search Tones')),
+      appBar: AppBar(
+        title: const Text('Search Tones'),
+        actions: [
+          _ToneFilterMenu(
+            value: _filter,
+            onSelected: (filter) => setState(() => _filter = filter),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Padding(
@@ -919,6 +1057,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 final matches = snapshot.data!.where((tone) {
+                  if (!_filter.includes(tone)) return false;
                   final fields = {
                     'Tone name': tone.name,
                     'Artist': tone.artist,

@@ -1,6 +1,7 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
+import 'starter_tones.dart';
 import 'tone.dart';
 
 abstract interface class AuthService {
@@ -38,10 +39,26 @@ class FirebaseAuthService implements AuthService {
 
 class FirestoreToneStore implements ToneStore {
   FirestoreToneStore(FirebaseFirestore firestore, this._userId)
-    : _tones = firestore.collection('tones');
+    : _firestore = firestore,
+      _tones = firestore.collection('tones');
 
+  final FirebaseFirestore _firestore;
   final CollectionReference<Map<String, dynamic>> _tones;
   final String _userId;
+
+  @override
+  Future<void> initializeStarterTones() {
+    final marker = _firestore.collection('starterToneLibraries').doc(_userId);
+    return _firestore.runTransaction<void>((transaction) async {
+      // The marker survives deletion of any or all of the starter tones.
+      if ((await transaction.get(marker)).exists) return;
+
+      for (final tone in starterTones) {
+        transaction.set(_tones.doc(), {...tone.toMap(), 'userId': _userId});
+      }
+      transaction.set(marker, {'initializedAt': FieldValue.serverTimestamp()});
+    });
+  }
 
   @override
   Stream<List<Tone>> watchTones() {
